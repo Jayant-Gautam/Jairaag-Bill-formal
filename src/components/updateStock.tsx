@@ -57,7 +57,7 @@ export default function UpdateStock({title}: {title: string}) {
             const newStock = (product.stock_available || 0) + item.quantity;
             const { error } = await supabase
               .from('products')
-              .update({ stock: newStock })
+              .update({ stock_available: newStock })
               .eq('id', item.productId);
 
             if (error) throw error;
