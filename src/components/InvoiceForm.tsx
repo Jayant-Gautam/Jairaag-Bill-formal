@@ -154,7 +154,7 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
       const lastNumber = parseInt(data.invoice_number);
       return (lastNumber + 1).toString();
     }
-    return '147';
+    return '1';
   };
 
   const handleGeneratePDF = async () => {
