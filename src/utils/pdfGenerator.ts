@@ -51,19 +51,25 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
   /* ================= CUSTOMER BOX ================= */
 
   const boxTop = 48;
-  const boxHeight = 30;
   const halfWidth = (pageWidth - 2 * margin) / 2;
+  const addressLines = doc.splitTextToSize(invoiceData.customer_address || '', halfWidth - 6);
+  const addressLineHeight = 4;
+  const addressStartY = boxTop + 12;
+  const phoneY = addressStartY + addressLines.length * addressLineHeight + 4;
+  const gstinY = phoneY + 4;
+  const boxHeight = Math.max(30, gstinY - boxTop + 4);
 
   doc.rect(margin, boxTop, halfWidth, boxHeight);
   doc.rect(margin + halfWidth, boxTop, halfWidth, boxHeight);
 
   doc.setFontSize(8);
-  doc.text('TO:', margin + 3, boxTop + 6);
+  doc.text(`TO: ${invoiceData.customer_name || ''}`, margin + 2, boxTop + 6);
+  doc.text(addressLines, margin + 3, addressStartY);
+  doc.text(`Phone: ${invoiceData.customer_phone || ''}`, margin + 3, phoneY);
+  doc.text(`GSTIN: ${invoiceData.customer_gstin || ''}`, margin + 3, gstinY);
 
-  doc.text(invoiceData.customer_name || '', margin + 3, boxTop + 12);
-  doc.text(invoiceData.customer_address || '', margin + 3, boxTop + 18);
-  doc.text(`Phone: ${invoiceData.customer_phone || ''}`, margin + 3, boxTop + 24);
 
+  /* ================= INVOICE BOX ================= */
   const rightX = margin + halfWidth + 3;
 
   doc.text(`INVOICE NO: ${invoiceData.invoice_number}`, rightX, boxTop + 8);

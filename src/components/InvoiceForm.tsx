@@ -223,36 +223,50 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
         }
       }
 
-      generateInvoicePDF({ invoiceData, invoiceProps });
-
+      
       // Reload products to update stock
       loadProducts();
-
+      
       const q = await supabase
-        .from('customer_address')
-        .select('customer_name')
-        .eq('customer_name', customerName)
-        .maybeSingle();
-
+      .from('customer_address')
+      .select('customer_name')
+      .eq('customer_name', customerName)
+      .maybeSingle();
+      
       if (!q.data) {
         const { error: addError } = await supabase
-          .from('customer_address')
-          .insert({
-            customer_name: customerName,
-            customer_address: customerAddress,
-            customer_phone: customerPhone,
-            customer_gstin: customerGstin ? customerGstin : null
-          });
+        .from('customer_address')
+        .insert({
+          customer_name: customerName,
+          customer_address: customerAddress,
+          customer_phone: customerPhone,
+          customer_gstin: customerGstin ? customerGstin : null
+        });
+        
+        if (addError) throw addError;
+      }
+      else{
+        const {error: addError} = await supabase
+        .from('customer_address')
+        .update({
+          customer_address: customerAddress,
+          customer_phone: customerPhone,
+          customer_gstin: customerGstin ? customerGstin : null
+        })
+        .eq('customer_name', customerName)
 
         if (addError) throw addError;
       }
-
+      
+      generateInvoicePDF({ invoiceData, invoiceProps });
 
       setCustomerName('');
       setCustomerAddress('');
       setCustomerPhone('');
       setCustomerGstin('');
       setBoxes('');
+      setItems([{ productId: '', quantity: 1, unitPrice: 0 }]);
+      setSelectedCustomerAddress('');
       // setItems([{ productId: '', quantity: 1, unitPrice: 0 }]);
     } catch (error) {
       console.error('Error generating invoice:', error);
