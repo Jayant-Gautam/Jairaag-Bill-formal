@@ -3,7 +3,14 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  // Billing uses the anonymous key only. There is no user session to refresh across tabs.
+  auth: {
+    autoRefreshToken: false,
+    persistSession: false,
+    detectSessionInUrl: false,
+  },
+});
 
 export interface Product {
   id: string;
@@ -11,6 +18,7 @@ export interface Product {
   hsn: string;
   default_price: number;
   stock_available: number;
+  informal_stock: number;
 }
 
 export interface InvoiceItem {
@@ -28,10 +36,10 @@ export interface Invoice {
   customer_name: string;
   customer_address: string;
   customer_phone: string;
-  customer_gstin?: string;
+  customer_gstin?: string | null;
   boxes: string;
   invoice_date: string;
-  tax_type: 'IGST' | 'SGST_CGST';
+  tax_type: 'IGST' | 'SGST_CGST' | null;
   sub_total: number;
   total_tax: number;
   grand_total: number;
@@ -39,9 +47,10 @@ export interface Invoice {
 }
 
 export interface CustomerAddress {
+  version: number;
   id: string;
   customer_name: string;
   customer_address: string;
   customer_phone: string;
-  customer_gstin?: string;
+  customer_gstin?: string | null;
 }

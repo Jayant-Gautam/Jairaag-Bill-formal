@@ -1,95 +1,132 @@
+import LatestBills from './components/LatestBills';
 import InvoiceForm from './components/InvoiceForm';
-import {Routes, Route} from 'react-router-dom';
-import UpdateStock from './components/updateStock'; 
-import {Link} from 'react-router-dom';
+import { Routes, Route, Link, NavLink, useLocation } from 'react-router-dom';
+import UpdateStock from './components/updateStock';
+import History from './components/History';
 import { useState } from 'react';
+import { companies, Company, formalBilling, informalBilling } from './lib/billing';
+import { ArrowRight, Download, FileText, Receipt, Boxes, History as Clock } from 'lucide-react';
+import logo from './assets/jairaag.png';
 
-
-function App() {
-  const [title, setTitle] = useState<string>('M/s A.D. TRADERS');
-  const [gstin, setGstin] = useState<string>('06ACAFA3701G1Z2');
-  const [bankingDetails, setBankingDetails] = useState<{ bankName: string; accountNumber: string; ifsc: string; bankAddress: string }>({ bankName: 'State Bank of India', accountNumber: '00000041687809184', ifsc: 'SBIN0061721', bankAddress: 'Omaxe City, Sonepat' });
-  const [fssai, setFssai] = useState<string>('20823020000311');
+export default function App() {
+  const [company, setCompany] = useState<Company>(() =>
+    localStorage.getItem('issuer') === 'JAIRAAG HERBALS' ? 'JAIRAAG HERBALS' : 'M/s A.D. TRADERS',
+  );
+  const { pathname, search } = useLocation();
   return (
-    <Routes>
-      <Route path="/" element={<Home Title={setTitle} Gstin={setGstin} BankingDetails={setBankingDetails} Fssai={setFssai} />} />
-      <Route path="/invoice" element={<InvoiceForm title={title} gstin={gstin} bankingDetails={bankingDetails} fssai={fssai} />} />
-      <Route path="/update-stock" element={<UpdateStock title={title} />} />
-    </Routes>
-  )
-}
-
-interface HomePropsType {
-  Title: React.Dispatch<React.SetStateAction<string>>,
-  Gstin: React.Dispatch<React.SetStateAction<string>>, 
-  BankingDetails: React.Dispatch<React.SetStateAction<{ bankName: string; accountNumber: string; ifsc: string; bankAddress: string }>>, 
-  Fssai: React.Dispatch<React.SetStateAction<string>>
-}
-
-function Home(HomeProps: HomePropsType) {
-  const [titleOptions, setTitleOptions] = useState<number>(0); // 0 and 1 for now, can be extended later
-
-  function applySettings(option: number) {
-    if (option === 0) {
-      HomeProps.Title('M/s A.D. TRADERS');
-      HomeProps.Gstin('06ACAFA3701G1Z2');
-      HomeProps.BankingDetails({ bankName: 'State Bank of India', accountNumber: '00000041687809184', ifsc: 'SBIN0061721', bankAddress: 'Omaxe City, Sonepat' });
-      HomeProps.Fssai('20823020000311');
-    } else if (option === 1) {
-      HomeProps.Title('JAIRAAG HERBALS');
-      HomeProps.Gstin('06ALPPK6857M1Z9');
-      HomeProps.BankingDetails({ bankName: 'State Bank of India', accountNumber: '00000044008726414', ifsc: 'SBIN0061721', bankAddress: 'Omaxe City, Sonepat' });
-      HomeProps.Fssai('20825020000490');
-    }
-  }
-
-  function handleTitleChange(e: React.ChangeEvent<HTMLSelectElement>) {
-    const val = parseInt(e.target.value);
-    setTitleOptions(val);
-    applySettings(val);
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50 py-6 px-4">
-      <div className="max-w-4xl mx-auto bg-white rounded-lg shadow-lg p-6">
-        <div className="mb-8 text-center border-b pb-4">
-          <h1 className="text-2xl font-bold text-gray-900">A.D. TRADERS</h1>
-          <p className="text-sm text-gray-600 mt-1">Configure Application</p>
+    <>
+      <header className="bg-white border-b">
+        <div className="mx-auto max-w-5xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <Link
+            to="/"
+            aria-label="Billing home"
+            className="flex items-center gap-3 font-semibold tracking-tight"
+          >
+            <img src={logo} alt="Jairaag" className="w-12" />
+            Billing desk
+          </Link>
+          <nav className="flex w-full sm:w-auto justify-between gap-1 text-xs sm:text-sm font-medium">
+            {[
+              ['/invoice', 'Formal'],
+              ['/informal', 'Informal'],
+              ['/latest', 'Latest'],
+              ['/history', 'History'],
+              ['/update-stock', 'Inventory'],
+            ].map(([path, label]) => (
+              <NavLink
+                key={path}
+                aria-label={
+                  path === '/history' ? 'Bill history' : path === '/latest' ? 'Latest bills' : label
+                }
+                to={path}
+                className={({ isActive }) =>
+                  'rounded-lg px-1 py-2 sm:px-3 ' +
+                  (isActive ? 'bg-emerald-900 text-white' : 'hover:bg-emerald-50')
+                }
+              >
+                {label}
+              </NavLink>
+            ))}
+          </nav>
         </div>
-
-        <div className="space-y-6">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Select Title Format:
-            </label>
-            <select
-              value={titleOptions}
-              onChange={(e) => handleTitleChange(e)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
-            >
-              <option value={0}>M/s A.D. TRADERS</option>
-              <option value={1}>JAIRAAG HERBALS</option>
-            </select>
-          </div>
-
-          <div className="text-center">
-            <Link
-              to="/invoice"
-              className="inline-block w-full md:w-auto mb-2 md:mb-0 px-6 py-3 bg-green-600 text-white rounded-md hover:bg-green-700 transition"
-            >
-              Create Invoice
-            </Link>
-            <Link
-              to="/update-stock"
-              className="inline-block w-full md:w-auto px-6 py-3 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition"
-            >
-              Update Stock
-            </Link>
-          </div>
-        </div>
-      </div>
-    </div>
+      </header>
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <main className="shell">
+              <h1>New bill</h1>
+              <p className="text-slate-600">Choose a billing type. Each has its own stock balance.</p>
+              <div className="flex flex-wrap gap-3">
+                <Link className="secondary" to="/latest">
+                  Edit or download latest bills
+                </Link>
+                <a className="secondary gap-2" href={logo} download="JAIRAAG-logo.png">
+                  <Download size={16} aria-hidden="true" />
+                  Download JAIRAAG logo
+                </a>
+              </div>
+              <div className="grid md:grid-cols-2 gap-4">
+                <section className="panel flex flex-col gap-4">
+                  <FileText className="text-emerald-700" />
+                  <h2>Formal billing</h2>
+                  <label>
+                    Invoice issuer
+                    <select
+                      className="field mt-1"
+                      value={company}
+                      onChange={(e) => {
+                        setCompany(e.target.value as Company);
+                        localStorage.setItem('issuer', e.target.value);
+                      }}
+                    >
+                      {Object.keys(companies).map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <Link className="primary mt-auto" to="/invoice">
+                    Create formal invoice <ArrowRight size={18} />
+                  </Link>
+                </section>
+                <section className="panel flex flex-col gap-4">
+                  <Receipt className="text-emerald-700" />
+                  <h2>Informal billing</h2>
+                  <p className="text-slate-600">JAIRAAG HERBALS</p>
+                  <p className="text-sm">Choose whether to deduct stock on each bill.</p>
+                  <Link className="primary mt-auto" to="/informal">
+                    Create informal bill <ArrowRight size={18} />
+                  </Link>
+                </section>
+                <Link className="panel flex gap-3 font-semibold hover:border-emerald-600" to="/history">
+                  <Clock />
+                  Formal bill history
+                </Link>
+                <Link
+                  className="panel flex gap-3 font-semibold hover:border-emerald-600"
+                  to="/update-stock"
+                >
+                  <Boxes />
+                  Update inventory
+                </Link>
+              </div>
+            </main>
+          }
+        />
+        <Route
+          path="/invoice"
+          element={<InvoiceForm key={pathname + search} company={company} workflow={formalBilling} />}
+        />
+        <Route
+          path="/informal"
+          element={
+            <InvoiceForm key={pathname + search} company="JAIRAAG HERBALS" workflow={informalBilling} />
+          }
+        />
+        <Route path="/latest" element={<LatestBills />} />
+        <Route path="/history" element={<History />} />
+        <Route path="/update-stock" element={<UpdateStock />} />
+      </Routes>
+    </>
   );
 }
-
-export default App;

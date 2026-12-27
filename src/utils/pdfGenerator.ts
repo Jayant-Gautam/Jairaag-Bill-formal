@@ -1,3 +1,4 @@
+import { office, officePhone, afterTable } from './pdfLayout';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Invoice } from '../lib/supabase';
@@ -23,7 +24,7 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
-    format: 'a4'
+    format: 'a4',
   });
 
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -37,9 +38,9 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
-  doc.text('B 124 APEX GREEN APARTMENT', pageWidth / 2, 24, { align: 'center' });
-  doc.text('SEC - 8, GT ROAD, SONEPAT - 131001 (HR)', pageWidth / 2, 28, { align: 'center' });
-  doc.text('PH. NO. - 87086 98580', pageWidth / 2, 32, { align: 'center' });
+  doc.text(office[0], pageWidth / 2, 24, { align: 'center' });
+  doc.text(office[1], pageWidth / 2, 28, { align: 'center' });
+  doc.text('PH. NO. - ' + officePhone, pageWidth / 2, 32, { align: 'center' });
 
   doc.line(margin, 36, pageWidth - margin, 36);
 
@@ -50,53 +51,54 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
 
   /* ================= CUSTOMER BOX ================= */
 
-  const boxTop = 48;
-  const halfWidth = (pageWidth - 2 * margin) / 2;
-  const addressLines = doc.splitTextToSize(invoiceData.customer_address || '', halfWidth - 6);
-  const addressLineHeight = 4;
-  const addressStartY = boxTop + 12;
-  const phoneY = addressStartY + addressLines.length * addressLineHeight + 4;
-  const gstinY = phoneY + 4;
-  const boxHeight = Math.max(30, gstinY - boxTop + 4);
-
-  doc.rect(margin, boxTop, halfWidth, boxHeight);
-  doc.rect(margin + halfWidth, boxTop, halfWidth, boxHeight);
-
-  doc.setFontSize(8);
-  doc.text(`TO: ${invoiceData.customer_name || ''}`, margin + 2, boxTop + 6);
-  doc.text(addressLines, margin + 3, addressStartY);
-  doc.text(`Phone: ${invoiceData.customer_phone || ''}`, margin + 3, phoneY);
-  doc.text(`GSTIN: ${invoiceData.customer_gstin || ''}`, margin + 3, gstinY);
-
-
-  /* ================= INVOICE BOX ================= */
-  const rightX = margin + halfWidth + 3;
-
-  doc.text(`INVOICE NO: ${invoiceData.invoice_number}`, rightX, boxTop + 8);
-  doc.text(`BOXES: ${invoiceData.boxes}`, rightX, boxTop + 16);
-  doc.text(
-    `DATE: ${new Date(invoiceData.invoice_date)
-      .toLocaleDateString('en-GB')
-      .replace(/\//g, '-')}`,
-    rightX,
-    boxTop + 24
-  );
+  const customer = [
+    'TO: ' + invoiceData.customer_name,
+    invoiceData.customer_address,
+    invoiceData.customer_phone && 'Phone: ' + invoiceData.customer_phone,
+    invoiceData.customer_gstin && 'GSTIN: ' + invoiceData.customer_gstin,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const details = [
+    'INVOICE NO: ' + invoiceData.invoice_number,
+    invoiceData.boxes && 'BOXES: ' + invoiceData.boxes,
+    'DATE: ' + invoiceData.invoice_date.split('-').reverse().join('-'),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  autoTable(doc, {
+    startY: 48,
+    margin: { left: margin, right: margin },
+    theme: 'grid',
+    body: [[customer, details]],
+    styles: {
+      cellWidth: 95,
+      minCellHeight: 30,
+      fontSize: 8,
+      cellPadding: 3,
+      lineColor: 0,
+      textColor: 0,
+    },
+  });
+  const productsY = afterTable(doc, 30) + 5;
 
   /* ================= TABLE ================= */
 
   const isSGST = invoiceData.tax_type === 'SGST_CGST';
 
-  const headers = [[
-    'S.NO',
-    'PRODUCTS',
-    'HSN',
-    'QTY',
-    'UNIT PRICE',
-    'NET VALUE',
-    'SGST+CGST (%)',
-    'IGST (%)',
-    'TAX AMOUNT'
-  ]];
+  const headers = [
+    [
+      'S.NO',
+      'PRODUCTS',
+      'HSN',
+      'QTY',
+      'UNIT PRICE',
+      'NET VALUE',
+      'SGST+CGST (%)',
+      'IGST (%)',
+      'TAX AMOUNT',
+    ],
+  ];
 
   const rows = invoiceData.items.map((item, i) => [
     String(i + 1),
@@ -107,7 +109,7 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
     item.net_value.toFixed(2),
     isSGST ? '5%' : '0%',
     !isSGST ? '5%' : '0%',
-    item.tax_amount.toFixed(2)
+    item.tax_amount.toFixed(2),
   ]);
 
   // 🔹 Ensure minimum 10 rows
@@ -116,7 +118,8 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
   }
 
   autoTable(doc, {
-    startY: boxTop + boxHeight + 5,
+    startY: productsY,
+    margin: { left: margin, right: margin },
     head: headers,
     body: rows,
     columnStyles: {
@@ -128,30 +131,29 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
       5: { cellWidth: 18 },
       6: { cellWidth: 18 },
       7: { cellWidth: 14 },
-      8: { cellWidth: 20 }
+      8: { cellWidth: 20 },
     },
     theme: 'grid',
     styles: {
       fontSize: 8,
       cellPadding: 3,
       lineColor: [0, 0, 0],
-      lineWidth: 0.2
+      lineWidth: 0.2,
     },
     headStyles: {
       fillColor: false, // No color
       textColor: [0, 0, 0],
       fontStyle: 'bold',
-      halign: 'center'
+      halign: 'center',
     },
-    didParseCell: (data: any) => {
+    didParseCell: (data) => {
       if (data.section === 'body') {
         data.cell.styles.fontStyle = 'bold'; // Bold products
       }
-    }
+    },
   });
 
-  const table = (doc as any).lastAutoTable;
-  const tableEndY = table.finalY + 10;
+  const tableEndY = afterTable(doc, 56) + 10;
 
   /* ================= BANK DETAILS ================= */
 
@@ -177,13 +179,11 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
   doc.text(invoiceData.sub_total.toFixed(2), pageWidth - margin, tableEndY, { align: 'right' });
 
   doc.setFont('helvetica', 'bold');
-  doc.text(
-    isSGST ? 'TOTAL TAX (SGST+CGST)' : 'TOTAL TAX (IGST)',
-    totalsX,
-    tableEndY + lineSpacing
-  );
+  doc.text(isSGST ? 'TOTAL TAX (SGST+CGST)' : 'TOTAL TAX (IGST)', totalsX, tableEndY + lineSpacing);
   doc.setFont('helvetica', 'normal');
-  doc.text(invoiceData.total_tax.toFixed(2), pageWidth - margin, tableEndY + lineSpacing, { align: 'right' });
+  doc.text(invoiceData.total_tax.toFixed(2), pageWidth - margin, tableEndY + lineSpacing, {
+    align: 'right',
+  });
 
   // Separator line
   doc.line(totalsX, tableEndY + lineSpacing + 4, pageWidth - margin, tableEndY + lineSpacing + 4);
@@ -195,18 +195,18 @@ export const generateInvoicePDF = ({ invoiceData, invoiceProps }: PDFGeneratorPr
   doc.setFontSize(11);
   doc.text(
     `Rs. ${invoiceData.grand_total.toLocaleString('en-IN', {
-      minimumFractionDigits: 2
+      minimumFractionDigits: 2,
     })}`,
     pageWidth - margin,
     tableEndY + lineSpacing + 11,
-    { align: 'right' }
+    { align: 'right' },
   );
 
   /* ================= SIGNATURE ================= */
 
   doc.setFontSize(8);
   doc.setFont('helvetica', 'normal');
-  doc.text('For A.D. Traders', pageWidth - margin - 50, tableEndY + 35);
+  doc.text('For ' + invoiceProps.title, pageWidth - margin - 50, tableEndY + 35);
 
   doc.setFont('helvetica', 'italic');
   doc.text('Authorised Signatory', pageWidth - margin - 50, tableEndY + 45);

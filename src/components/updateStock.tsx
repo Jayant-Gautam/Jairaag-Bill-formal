@@ -1,158 +1,147 @@
-import { useEffect, useState } from "react";
-import { Product, supabase } from "../lib/supabase";
-import { Plus, Trash2, FileDown } from "lucide-react";
+import { notifyStock, readProducts, message } from '../lib/billing';
+import { useEffect, useState } from 'react';
+import { Product, supabase } from '../lib/supabase';
+import { Plus, Trash2 } from 'lucide-react';
 
-
-export default function UpdateStock({title}: {title: string}) {
-    const [products, setProducts] = useState<Product[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [selectedProducts, setSelectedProducts] = useState<Array<{ productId: string; quantity: number }>>([{productId: '', quantity: 0}]); // product_id -> quantity
-
-    useEffect(() => {
-        loadProducts();
-    }, []);
-
-    const loadProducts = async () => {
-        try {
-            const { data, error } = await supabase
-                .from('products')
-                .select('*')
-                .order('name');
-
-            if (error) throw error;
-            setProducts(data || []);
-        } catch (error) {
-            console.error('Error loading products:', error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
-    const updateItem = (index: number, field: string, value: string | number) => {
-        const newSelectedProducts = [...selectedProducts];
-        newSelectedProducts[index] = { ...newSelectedProducts[index], [field]: value };
-
-        setSelectedProducts(newSelectedProducts);
-    };
-    const removeItem = (index: number) => {
-    if (selectedProducts.length > 1) {
-      setSelectedProducts(selectedProducts.filter((_, i) => i !== index));
+const empty = () => ({ product_id: '', quantity: 1 });
+export default function UpdateStock() {
+  const [kind, setKind] = useState('formal');
+  const [products, setProducts] = useState<Product[]>([]);
+  const [entries, setEntries] = useState([empty()]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  async function refresh() {
+    try {
+      setProducts(await readProducts());
+    } catch (e) {
+      setError(message(e));
     }
-  };
-  const addItem = () => {
-    setSelectedProducts([...selectedProducts, { productId: '', quantity: 1 }]);
-  };
-
-  const handleUpdateStock = async () => {
-    if (selectedProducts.filter(item => item.productId && item.quantity > 0).length === 0) {
-      alert('Please select at least one product with quantity');
+  }
+  useEffect(() => {
+    refresh();
+    window.addEventListener('focus', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+  async function submit() {
+    setNotice('');
+    setError('');
+    if (entries.some((e) => !e.product_id || !Number.isInteger(e.quantity) || e.quantity < 1)) {
+      setError('Select a product and enter a positive whole quantity in each row.');
       return;
     }
-
+    setBusy(true);
     try {
-      for (const item of selectedProducts) {
-        if (item.productId && item.quantity > 0) {
-          const product = products.find(p => p.id === item.productId);
-          if (product) {
-            const newStock = (product.stock_available || 0) + item.quantity;
-            const { error } = await supabase
-              .from('products')
-              .update({ stock_available: newStock })
-              .eq('id', item.productId);
-
-            if (error) throw error;
-          }
-        }
-      }
-
-      alert('Stock updated successfully!');
-      setSelectedProducts([{ productId: '', quantity: 0 }]);
-      // Reload products to reflect updated stock
-      loadProducts();
-    } catch (error) {
-      console.error('Error updating stock:', error);
-      alert('Error updating stock. Please try again.');
+      const { error } = await supabase.rpc('replenish_stock', { entries, kind });
+      if (error) throw error;
+      setEntries([empty()]);
+      setNotice('Added to ' + kind + ' inventory.');
+      notifyStock();
+      await refresh();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
     }
-  };
-
-    if (loading) {
-        return (
-            <div className="min-h-screen flex items-center justify-center">
-                <div className="text-lg">Loading...</div>
-            </div>
-        );
-    }
-
-    return (
-        <div className="min-h-screen bg-gray-50 py-6 px-4">
-            <div className="max-w-4xl mx-auto">
-                <div className="bg-white rounded-lg shadow-lg p-6">
-                    <div className="mb-8 text-center border-b pb-4">
-                        <h1 className="text-2xl font-bold text-gray-900">{title}</h1>
-                        <p className="text-sm text-gray-600 mt-1">Update Stock</p>
-                    </div>
-
-                    <div className="space-y-6">
-                        <div className="border-t pt-6">
-                            <h2 className="text-lg font-semibold text-gray-900 mb-4">Products</h2>
-
-                            <div className="space-y-4">
-                                {selectedProducts.map((item, index) => (
-                                    <div key={index} className="flex gap-2 items-start bg-gray-50 p-3 rounded-lg">
-                                        <div className="flex-1 grid grid-cols-1 md:grid-cols-4 gap-2">
-                                            <select
-                                                value={item.productId}
-                                                onChange={(e) => updateItem(index, 'productId', e.target.value)}
-                                                className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
-                                            >
-                                                <option value="">Select Product</option>
-                                                {products.map((product) => (
-                                                    <option key={product.id} value={product.id}>
-                                                        {product.name}
-                                                    </option>
-                                                ))}
-                                            </select>
-
-                                            <input
-                                                type="number"
-                                                value={item.quantity}
-                                                onChange={(e) => updateItem(index, 'quantity', parseInt(e.target.value) || 0)}
-                                                placeholder="Qty"
-                                                min="0"
-                                                className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
-                                            />
-                                        </div>
-
-                                        <button
-                                            onClick={() => removeItem(index)}
-                                            className="p-2 text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                                            disabled={selectedProducts.length === 1}
-                                        >
-                                            <Trash2 size={18} />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-
-                            <button
-                                onClick={addItem}
-                                className="mt-4 flex items-center gap-2 px-4 py-2 bg-green-50 text-green-700 rounded-md hover:bg-green-100 transition-colors"
-                            >
-                                <Plus size={18} />
-                                Add Product
-                            </button>
-                        </div>
-
-                        <button
-                            onClick={handleUpdateStock}
-                            className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
-                        >
-                            <FileDown size={20} />
-                            Update Stock
-                        </button>
-                    </div>
-                </div>
-            </div>
+  }
+  return (
+    <main className="shell">
+      <h1>Inventory</h1>
+      <fieldset className="panel space-y-5" disabled={busy}>
+        <div className="grid grid-cols-2 bg-slate-100 rounded-xl p-1">
+          {['formal', 'informal'].map((k) => (
+            <button
+              key={k}
+              aria-pressed={kind === k}
+              className={
+                'rounded-lg py-3 capitalize font-semibold text-sm ' +
+                (kind === k ? 'bg-white shadow-sm text-emerald-800' : 'text-slate-500')
+              }
+              onClick={() => {
+                if (k !== kind) {
+                  setKind(k);
+                  setNotice('');
+                  setError('');
+                  setEntries([empty()]);
+                }
+              }}
+            >
+              {k} stock
+            </button>
+          ))}
         </div>
-    )
+        <h2>Receive stock</h2>
+        {entries.map((item, i) => (
+          <div className="flex items-end gap-2" key={i}>
+            <div className="grid gap-3 grid-cols-1 sm:grid-cols-[2fr_1fr] flex-1 min-w-0">
+              <label>
+                Product and current stock
+                <select
+                  className="field mt-1"
+                  value={item.product_id}
+                  onChange={(e) =>
+                    setEntries(
+                      entries.map((row, j) => (j === i ? { ...row, product_id: e.target.value } : row)),
+                    )
+                  }
+                >
+                  <option value="">Choose product</option>
+                  {products.map((p) => (
+                    <option value={p.id} key={p.id}>
+                      {p.name} ({kind === 'formal' ? p.stock_available : p.informal_stock})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Quantity to add
+                <input
+                  className="field mt-1"
+                  type="number"
+                  min="1"
+                  value={item.quantity}
+                  onChange={(e) =>
+                    setEntries(
+                      entries.map((row, j) =>
+                        j === i ? { ...row, quantity: Number(e.target.value) } : row,
+                      ),
+                    )
+                  }
+                />
+              </label>
+            </div>
+            <button
+              aria-label="Remove product"
+              disabled={entries.length === 1}
+              className="text-red-700 p-3"
+              onClick={() => setEntries(entries.filter((_, j) => i !== j))}
+            >
+              <Trash2 size={18} />
+            </button>
+          </div>
+        ))}
+        <button className="secondary gap-2" onClick={() => setEntries([...entries, empty()])}>
+          <Plus size={16} />
+          Add product
+        </button>
+        {error && (
+          <p role="alert" className="text-red-700">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="text-emerald-800">
+            {notice}
+          </p>
+        )}
+        <button className="primary w-full" onClick={submit}>
+          {busy ? 'Updating…' : 'Add to ' + kind + ' inventory'}
+        </button>
+      </fieldset>
+    </main>
+  );
 }

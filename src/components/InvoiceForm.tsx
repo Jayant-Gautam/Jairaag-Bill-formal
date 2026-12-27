@@ -1,286 +1,282 @@
-import { useState, useEffect } from 'react';
+import ProductPicker from './ProductPicker';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { Plus, Trash2, FileDown } from 'lucide-react';
-import { supabase, Product, Invoice, InvoiceItem, CustomerAddress } from '../lib/supabase';
-import { generateInvoicePDF } from '../utils/pdfGenerator';
+import { supabase, Product, CustomerAddress } from '../lib/supabase';
+import {
+  Bill,
+  loadBill,
+  Company,
+  formalBilling,
+  informalBilling,
+  cents,
+  newLine,
+  readProducts,
+  readAddresses,
+  notifyStock,
+  downloadBill,
+  message,
+} from '../lib/billing';
 
-interface invoicePropsType {
-  title : string,
-  gstin: string,
-  bankingDetails: {
-    bankName: string;
-    accountNumber: string;
-    ifsc: string;
-    bankAddress: string;
-  },
-  fssai: string
-}
-
-export default function InvoiceForm(invoiceProps: invoicePropsType) {
+export default function InvoiceForm({
+  company,
+  workflow,
+  editId,
+}: {
+  company: Company;
+  editId?: string;
+  workflow: typeof formalBilling | typeof informalBilling;
+}) {
+  const formal = workflow.kind === 'formal';
+  const latestLink = '/latest?type=' + workflow.kind;
+  const navigate = useNavigate();
+  const [latest, setLatest] = useState<string | null>();
+  const [original, setOriginal] = useState<Bill>();
+  const [deduct, setDeduct] = useState(true);
+  const issuer = original?.company ?? company;
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [items, setItems] = useState([newLine()]);
+  const attempt = useRef({ payload: '', id: '' });
+  const submitting = useRef(false);
   const [customerName, setCustomerName] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerGstin, setCustomerGstin] = useState('');
   const [boxes, setBoxes] = useState('');
   const [taxType, setTaxType] = useState<'IGST' | 'SGST_CGST'>('SGST_CGST');
-  const [invoiceDate, setInvoiceDate] = useState(
-    new Date().toISOString().split('T')[0]
-  );
+  const [invoiceDate, setInvoiceDate] = useState(new Date().toLocaleDateString('sv-SE'));
   const [customerAddresses, setCustomerAddresses] = useState<CustomerAddress[]>([]);
-  const [selectedCustomerAddress, setSelectedCustomerAddress] = useState('');
-
-  const [items, setItems] = useState<Array<{
-    productId: string;
-    quantity: number;
-    unitPrice: number;
-  }>>([{ productId: '', quantity: 1, unitPrice: 0 }]);
-
+  const [selected, setSelected] = useState<CustomerAddress>();
+  const [openError, setOpenError] = useState('');
   useEffect(() => {
-    loadProducts();
-    loadCustomerAddresses();
-  }, []);
-
-  const loadCustomerAddresses = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('customer_address')
-        .select('*')
-        .order('customer_name');
-
-      if (error) throw error;
-      // We can use this data to implement a dropdown for existing customers in the future
-      setCustomerAddresses(data || []);
-    } catch (error) {
-      console.error('Error loading customer addresses:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadProducts = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('products')
-        .select('*')
-        .order('name');
-
-      if (error) throw error;
-      setProducts(data || []);
-    } catch (error) {
-      console.error('Error loading products:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const addItem = () => {
-    setItems([...items, { productId: '', quantity: 1, unitPrice: 0 }]);
-  };
-
-  const removeItem = (index: number) => {
-    if (items.length > 1) {
-      setItems(items.filter((_, i) => i !== index));
-    }
-  };
-
-  const updateItem = (index: number, field: string, value: string | number) => {
-    const newItems = [...items];
-    newItems[index] = { ...newItems[index], [field]: value };
-
-    if (field === 'productId' && value) {
-      const product = products.find(p => p.id === value);
-      if (product) {
-        newItems[index].unitPrice = product.default_price;
-        // Cap quantity to available stock
-        if (newItems[index].quantity > (product.stock_available || 0)) {
-          newItems[index].quantity = product.stock_available || 0;
-        }
+    let active = true;
+    async function open() {
+      if (editId) {
+        const bill = await loadBill(editId);
+        if (!active) return;
+        if (bill.bill_type !== workflow.kind) throw Error('This bill belongs to the other inventory.');
+        setOriginal(bill);
+        setCustomerName(bill.customer_name);
+        setCustomerAddress(bill.customer_address);
+        setCustomerPhone(bill.customer_phone);
+        setCustomerGstin(bill.customer_gstin ?? '');
+        setInvoiceDate(bill.invoice_date);
+        setTaxType(bill.tax_type ?? 'SGST_CGST');
+        setBoxes(bill.boxes ?? '');
+        setDeduct(formal || bill.deduct_stock);
+        setItems(
+          bill.items.map((i) => ({
+            productId: i.product_id,
+            search: i.product_name,
+            unitPrice: i.unit_price,
+            quantity: i.quantity,
+          })),
+        );
+        setLatest(bill.id);
+      } else {
+        const { data, error } = await supabase
+          .from('invoices')
+          .select('id')
+          .eq('bill_type', workflow.kind)
+          .eq('is_latest', true)
+          .maybeSingle();
+        if (error) throw error;
+        if (active) setLatest(data?.id ?? null);
       }
     }
-
-    if (field === 'quantity') {
-      const product = products.find(p => p.id === newItems[index].productId);
-      if (product && value as number > (product.stock_available || 0)) {
-        value = product.stock_available || 0;
-        newItems[index].quantity = value;
-      }
-    }
-
-    setItems(newItems);
-  };
-
-  const calculateTotals = () => {
-    let subTotal = 0;
-    const invoiceItems: InvoiceItem[] = [];
-
-    items.forEach(item => {
-      if (item.productId && item.quantity > 0) {
-        const product = products.find(p => p.id === item.productId);
-        if (product) {
-          const netValue = item.quantity * item.unitPrice;
-          const taxAmount = netValue * 0.05;
-
-          subTotal += netValue;
-          invoiceItems.push({
-            product_id: item.productId,
-            product_name: product.name,
-            hsn: product.hsn,
-            quantity: item.quantity,
-            unit_price: item.unitPrice,
-            net_value: netValue,
-            tax_amount: taxAmount
-          });
-        }
-      }
+    open().catch((e) => {
+      if (active) setOpenError(message(e));
     });
-
-    const totalTax = subTotal * 0.05;
-    const grandTotal = subTotal + totalTax;
-
-    return { subTotal, totalTax, grandTotal, invoiceItems };
-  };
-
-  const generateInvoiceNumber = async () => {
-    const { data } = await supabase
-      .from('invoices')
-      .select('invoice_number')
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (data && data.invoice_number) {
-      const lastNumber = parseInt(data.invoice_number);
-      return (lastNumber + 1).toString();
-    }
-    return '1';
-  };
-
-  const handleGeneratePDF = async () => {
-    if (!customerName || !customerAddress || !customerPhone) {
-      alert('Please fill in all customer details');
-      return;
-    }
-
-    if (items.filter(item => item.productId).length === 0) {
-      alert('Please add at least one product');
-      return;
-    }
-
+    return () => {
+      active = false;
+    };
+  }, [editId, formal, workflow.kind]);
+  const revision = useRef(0);
+  const addressRevision = useRef(0);
+  const refresh = useCallback(async (stockOnly = false) => {
+    const version = ++revision.current;
+    const addressVersion = stockOnly ? null : ++addressRevision.current;
     try {
-      const { subTotal, totalTax, grandTotal, invoiceItems } = calculateTotals();
-      const invoiceNumber = await generateInvoiceNumber();
-
-      const invoiceData: Invoice = {
-        invoice_number: invoiceNumber,
-        customer_name: customerName,
-        customer_address: customerAddress,
-        customer_phone: customerPhone,
-        customer_gstin: customerGstin,
-        boxes: boxes,
-        invoice_date: invoiceDate,
-        tax_type: taxType,
-        sub_total: subTotal,
-        total_tax: totalTax,
-        grand_total: grandTotal,
-        items: invoiceItems
-      };
-
-      const { error: invoiceError } = await supabase
-        .from('invoices')
-        .insert({
-          invoice_number: invoiceNumber,
-          customer_name: customerName,
-          customer_address: customerAddress,
-          customer_phone: customerPhone,
-          customer_gstin: customerGstin,
-          boxes: boxes,
-          invoice_date: invoiceDate,
-          tax_type: taxType,
-          sub_total: subTotal,
-          total_tax: totalTax,
-          grand_total: grandTotal
-        })
-        .select()
-        .single();
-
-      if (invoiceError) throw invoiceError;
-
-      // Update stock for each product
-      for (const item of items) {
-        if (item.productId && item.quantity > 0) {
-          const product = products.find(p => p.id === item.productId);
-          if (product) {
-            const newStock = product.stock_available - item.quantity;
-            const { error: stockError } = await supabase
-              .from('products')
-              .update({ stock_available: newStock })
-              .eq('id', item.productId);
-
-            if (stockError) throw stockError;
-          }
-        }
+      const [stock, addresses] = await Promise.all([readProducts(), stockOnly ? null : readAddresses()]);
+      if (addresses && addressVersion === addressRevision.current) setCustomerAddresses(addresses);
+      if (version === revision.current) {
+        setProducts(stock);
+        setLoadError('');
       }
+    } catch (e) {
+      if (version === revision.current) setLoadError(message(e));
+    } finally {
+      if (version === revision.current) setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    refresh();
+    const changed = (e: StorageEvent) => {
+      if (e.key === 'stock-change') refresh();
+    };
+    window.addEventListener('storage', changed);
+    const focus = () => refresh();
+    window.addEventListener('focus', focus);
+    // A multi-line transaction may emit one realtime notification per product.
+    let timer: number | undefined;
+    const scheduleRefresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => refresh(true), 150);
+    };
+    const channel = supabase
+      .channel('inventory')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, scheduleRefresh)
+      .subscribe();
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('storage', changed);
+      window.removeEventListener('focus', focus);
+      void supabase.removeChannel(channel);
+    };
+  }, [refresh]);
 
-      
-      // Reload products to update stock
-      loadProducts();
-      
-      const q = await supabase
-      .from('customer_address')
-      .select('customer_name')
-      .eq('customer_name', customerName)
-      .maybeSingle();
-      
-      if (!q.data) {
-        const { error: addError } = await supabase
-        .from('customer_address')
-        .insert({
-          customer_name: customerName,
-          customer_address: customerAddress,
-          customer_phone: customerPhone,
-          customer_gstin: customerGstin ? customerGstin : null
-        });
-        
-        if (addError) throw addError;
+  const counts = new Map<string, number>();
+  for (const p of products) counts.set(p.name, (counts.get(p.name) ?? 0) + 1);
+  const catalogLabel = (p: Product) =>
+    counts.get(p.name) === 1 ? p.name : p.name + ' · ' + p.hsn + ' · ' + p.id.slice(0, 8);
+  const addItem = () => setItems([...items, newLine()]);
+  const removeItem = (index: number) => setItems(items.filter((_, i) => i !== index));
+  function updateItem(index: number, field: 'quantity' | 'unitPrice', value: number) {
+    setItems(
+      items.map((row, i) => {
+        if (i !== index) return row;
+        return { ...row, [field]: value };
+      }),
+    );
+  }
+  function balance(product: Product) {
+    const current = formal ? product.stock_available : product.informal_stock;
+    const credit = original?.deduct_stock
+      ? original.items.reduce(
+          (sum, line) => sum + (line.product_id === product.id ? line.quantity : 0),
+          0,
+        )
+      : 0;
+    return current + credit;
+  }
+  function available(index: number) {
+    const id = items[index].productId;
+    const product = products.find((p) => p.id === id);
+    const stock = product ? balance(product) : 0;
+    return Math.max(
+      0,
+      stock -
+        items.reduce(
+          (sum, item, i) =>
+            i !== index && item.productId === id ? sum + Math.max(0, item.quantity) : sum,
+          0,
+        ),
+    );
+  }
+  const subtotalCents = items.reduce((sum, item) => sum + cents(item), 0);
+  const subTotal = subtotalCents / 100;
+  const totalTax = workflow.tax(subtotalCents) / 100;
+  const grandTotal = (subtotalCents + workflow.tax(subtotalCents)) / 100;
+
+  async function handleGeneratePDF() {
+    if (submitting.current) return;
+    setNotice('');
+    setError('');
+    if (
+      !customerName.trim() ||
+      !invoiceDate ||
+      !workflow.validContact(customerAddress.trim(), customerPhone.trim())
+    ) {
+      setError('Fill in the required customer details and invoice date.');
+      return;
+    }
+    const draft = {
+      bill_type: workflow.kind,
+      latest_id: latest,
+      editing: !!original,
+      deduct_stock: formal || deduct,
+      ...workflow.fields(issuer, taxType, customerGstin),
+      address_id: selected?.id,
+      address_version: selected?.version,
+      customer_name: customerName.trim(),
+      customer_address: customerAddress.trim(),
+      customer_phone: customerPhone.trim(),
+      boxes: boxes.trim(),
+      invoice_date: invoiceDate,
+      items: items.map((item) => ({
+        product_id: item.productId,
+        quantity: item.quantity,
+        unit_price: item.unitPrice,
+      })),
+    };
+    const payload = JSON.stringify(draft);
+    if (payload !== attempt.current.payload) {
+      if (subTotal > 1e12) {
+        setError('Bill exceeds amount limit.');
+        return;
       }
-      else{
-        const {error: addError} = await supabase
-        .from('customer_address')
-        .update({
-          customer_address: customerAddress,
-          customer_phone: customerPhone,
-          customer_gstin: customerGstin ? customerGstin : null
-        })
-        .eq('customer_name', customerName)
-
-        if (addError) throw addError;
+      if (
+        items.some(
+          (item, i) =>
+            !item.productId ||
+            !Number.isInteger(item.quantity) ||
+            item.quantity < 1 ||
+            (deduct && item.quantity > available(i)) ||
+            item.unitPrice < 0 ||
+            item.unitPrice > 999999999.99 ||
+            Number(item.unitPrice.toFixed(2)) !== item.unitPrice,
+        )
+      ) {
+        setError('Select products, enter valid rates and check quantities against available stock.');
+        return;
       }
-      
-      generateInvoicePDF({ invoiceData, invoiceProps });
-
+      attempt.current = { payload, id: crypto.randomUUID() };
+    }
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('finalize_bill', {
+        draft: { ...draft, id: attempt.current.id },
+      });
+      // Keep the same ID on any failed response. The server may already have committed.
+      if (error) throw error;
+      attempt.current = { payload: '', id: '' };
+      setLatest(data);
+      setDeduct(true);
       setCustomerName('');
       setCustomerAddress('');
       setCustomerPhone('');
       setCustomerGstin('');
+      setSelected(undefined);
       setBoxes('');
-      setItems([{ productId: '', quantity: 1, unitPrice: 0 }]);
-      setSelectedCustomerAddress('');
-      // setItems([{ productId: '', quantity: 1, unitPrice: 0 }]);
-    } catch (error) {
-      console.error('Error generating invoice:', error);
-      alert('Error generating invoice. Please try again.');
+      setItems([newLine()]);
+      setNotice('Bill saved. You can download it again from Latest bills.');
+      notifyStock();
+      try {
+        await downloadBill(data);
+        if (original) navigate(latestLink, { replace: true });
+      } catch (e) {
+        if (original) setOpenError('Saved. Download from Latest bills.');
+        setError('Saved. Download from Latest bills. ' + message(e));
+      }
+    } catch (e) {
+      setError(message(e) + ' Check Latest bills before changing a failed submission.');
+    } finally {
+      await refresh();
+      submitting.current = false;
+      setBusy(false);
     }
-  };
-
-  const { subTotal, totalTax, grandTotal } = calculateTotals();
-
+  }
   const handleAddress = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const selectedId = e.target.value;
-    setSelectedCustomerAddress(selectedId);
 
-    const address = customerAddresses.find(addr => addr.id === selectedId);
+    const address = customerAddresses.find((addr) => addr.id === selectedId);
+    setSelected(address);
     if (address) {
       setCustomerName(address.customer_name);
       setCustomerAddress(address.customer_address);
@@ -294,7 +290,16 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
     }
   };
 
-  if (loading) {
+  if (openError)
+    return (
+      <main className="shell">
+        <p role="alert">{openError}</p>
+        <Link className="secondary" to={latestLink}>
+          Latest bills
+        </Link>
+      </main>
+    );
+  if (loading || latest === undefined) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-lg">Loading...</div>
@@ -303,36 +308,68 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
   }
 
   return (
-
-    <div className="min-h-screen bg-gray-50 py-6 px-4">
-
-      <div className="max-w-4xl mx-auto mb-6 p-4 bg-white rounded-lg shadow">
-        <label className=''>Choose Address</label>
-        <select value={selectedCustomerAddress} onChange={handleAddress} className='w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent mb-4'>
-          <option value="">Select an address</option>
+    <fieldset disabled={busy} className="shell min-w-0">
+      <div className="flex justify-between items-start gap-3 flex-wrap">
+        <div>
+          <p className="uppercase font-semibold tracking-widest text-xs text-emerald-800 mb-2">
+            {issuer}
+          </p>
+          <h1>
+            {original
+              ? 'Edit ' + workflow.label.toLowerCase() + ' #' + original.invoice_number
+              : workflow.label + ' billing'}
+          </h1>
+        </div>
+        {original && (
+          <Link to={latestLink} className="secondary">
+            Discard changes
+          </Link>
+        )}
+      </div>
+      <div className="panel">
+        {loadError && (
+          <div role="alert" className="text-red-700">
+            {loadError}{' '}
+            <button onClick={() => refresh()} className="underline">
+              Retry
+            </button>
+          </div>
+        )}
+        <label htmlFor="address-book">Saved customer</label>
+        <select
+          id="address-book"
+          value={selected?.id ?? ''}
+          onChange={handleAddress}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent mt-2 mb-2"
+        >
+          <option value="">New customer or address</option>
           {customerAddresses.map((address) => (
             <option key={address.id} value={address.id}>
-              {address.customer_name}
+              {[address.customer_name, address.customer_address, address.customer_phone]
+                .filter(Boolean)
+                .join(' · ')}
             </option>
           ))}
         </select>
+        {selected && formal && !original && (
+          <p className="text-sm text-gray-600">
+            Saving this bill will update the selected customer. Choose “New customer or address” for a
+            separate entry.
+          </p>
+        )}
       </div>
 
       <div className="max-w-4xl mx-auto">
-        <div className="bg-white rounded-lg shadow-lg p-6">
-          <div className="mb-8 text-center border-b pb-4">
-            <h1 className="text-2xl font-bold text-gray-900">{invoiceProps.title}</h1>
-            <p className="text-sm text-gray-600 mt-1">Invoice Generator</p>
-          </div>
-
+        <div className="panel">
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="customerName" className="block text-sm font-medium text-gray-700 mb-2">
                   Customer Name *
                 </label>
                 <input
                   type="text"
+                  id="customerName"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
@@ -341,11 +378,12 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Phone Number *
+                <label htmlFor="customerPhone" className="block text-sm font-medium text-gray-700 mb-2">
+                  Phone Number {formal ? '*' : '(optional)'}
                 </label>
                 <input
                   type="tel"
+                  id="customerPhone"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
@@ -355,10 +393,11 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Customer Address *
+              <label htmlFor="customerAddress" className="block text-sm font-medium text-gray-700 mb-2">
+                Customer Address {formal ? '*' : '(optional)'}
               </label>
               <textarea
+                id="customerAddress"
                 value={customerAddress}
                 onChange={(e) => setCustomerAddress(e.target.value)}
                 rows={3}
@@ -367,26 +406,33 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Customer GSTIN (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={customerGstin}
-                  onChange={(e) => setCustomerGstin(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                  placeholder="03XXXXX1234X1XX"
-                />
-              </div>
+            <div className={formal ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : 'grid gap-4'}>
+              {formal && (
+                <div>
+                  <label
+                    htmlFor="customerGstin"
+                    className="block text-sm font-medium text-gray-700 mb-2"
+                  >
+                    Customer GSTIN (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    id="customerGstin"
+                    value={customerGstin}
+                    onChange={(e) => setCustomerGstin(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                    placeholder="03XXXXX1234X1XX"
+                  />
+                </div>
+              )}
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="boxes" className="block text-sm font-medium text-gray-700 mb-2">
                   Boxes
                 </label>
                 <input
                   type="text"
+                  id="boxes"
                   value={boxes}
                   onChange={(e) => setBoxes(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
@@ -397,85 +443,131 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
+                <label htmlFor="invoiceDate" className="block text-sm font-medium text-gray-700 mb-2">
                   Invoice Date
                 </label>
                 <input
                   type="date"
+                  id="invoiceDate"
                   value={invoiceDate}
                   onChange={(e) => setInvoiceDate(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Tax Type *
-                </label>
-                <select
-                  value={taxType}
-                  onChange={(e) => setTaxType(e.target.value as 'IGST' | 'SGST_CGST')}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                >
-                  <option value="SGST_CGST">SGST + CGST (2.5% + 2.5%)</option>
-                  <option value="IGST">IGST (5%)</option>
-                </select>
-              </div>
+              {formal && (
+                <div>
+                  <label htmlFor="taxType" className="block text-sm font-medium text-gray-700 mb-2">
+                    Tax Type *
+                  </label>
+                  <select
+                    id="taxType"
+                    value={taxType}
+                    onChange={(e) => setTaxType(e.target.value as 'IGST' | 'SGST_CGST')}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                  >
+                    <option value="SGST_CGST">SGST + CGST (2.5% + 2.5%)</option>
+                    <option value="IGST">IGST (5%)</option>
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="border-t pt-6">
-              <h2 className="text-lg font-semibold text-gray-900 mb-4">Products</h2>
+              <h2 className="mb-4">Products</h2>
+              {!formal && (
+                <div className="mb-4 rounded-xl p-4 flex items-center justify-between gap-4 bg-emerald-50">
+                  <div>
+                    <strong className="text-sm">Deduct informal stock</strong>
+                    <p className="text-xs mt-1 text-slate-600">
+                      {deduct
+                        ? 'Check quantities and deduct when saved.'
+                        : 'No stock check or deduction for this bill.'}
+                    </p>
+                  </div>
+                  <button
+                    className={
+                      'shrink-0 rounded-full text-sm font-semibold w-16 py-2 ' +
+                      (deduct ? 'bg-emerald-800 text-white' : 'bg-slate-200')
+                    }
+                    role="switch"
+                    aria-label="Deduct informal stock"
+                    aria-checked={deduct}
+                    onClick={() => setDeduct(!deduct)}
+                  >
+                    {deduct ? 'On' : 'Off'}
+                  </button>
+                </div>
+              )}
 
               <div className="space-y-4">
                 {items.map((item, index) => (
                   <div key={index} className="flex gap-2 items-start bg-gray-50 p-3 rounded-lg">
-                    <div className="flex-1 grid grid-cols-1 md:grid-cols-4 gap-2">
-                      <select
-                        value={item.productId}
-                        onChange={(e) => updateItem(index, 'productId', e.target.value)}
-                        className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
-                      >
-                        <option value="">Select Product</option>
-                        {products.map((product) => (
-                          <option key={product.id} value={product.id}>
-                            {product.name}
-                          </option>
-                        ))}
-                      </select>
-
+                    <div className="min-w-0 flex-1 grid grid-cols-2 md:grid-cols-[2fr_1fr_1fr_1fr] gap-3">
+                      <ProductPicker
+                        products={products}
+                        label={catalogLabel}
+                        balance={balance}
+                        value={item.search}
+                        selectedId={item.productId}
+                        onChange={(search, product) => {
+                          setItems(
+                            items.map((row, i) =>
+                              i === index
+                                ? {
+                                    ...newLine(),
+                                    search,
+                                    productId: product?.id ?? '',
+                                    unitPrice: product?.default_price ?? 0,
+                                  }
+                                : row,
+                            ),
+                          );
+                        }}
+                      />
                       <div className="flex flex-col">
+                        <label className="mb-1">Quantity</label>
                         <input
                           type="number"
                           value={item.quantity}
-                          onChange={(e) => updateItem(index, 'quantity', parseInt(e.target.value) || 0)}
+                          onChange={(e) => updateItem(index, 'quantity', Number(e.target.value))}
                           placeholder="Qty"
                           min="1"
-                          max={products.find(p => p.id === item.productId)?.stock_available || undefined}
-                          className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
+                          aria-label="Quantity"
+                          max={deduct ? available(index) : undefined}
+                          className="min-w-0 w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
                         />
-                        {item.productId && (
+                        {item.productId && deduct && (
                           <span className="text-xs text-gray-500 mt-1">
-                            Available: {products.find(p => p.id === item.productId)?.stock_available || 0}
+                            Available: {available(index)}{' '}
+                            {item.quantity > available(index) && '· Insufficient stock'}
                           </span>
                         )}
                       </div>
 
-                      <input
-                        type="number"
-                        value={item.unitPrice}
-                        onChange={(e) => updateItem(index, 'unitPrice', parseFloat(e.target.value) || 0)}
-                        placeholder="Unit Price"
-                        step="0.01"
-                        min="0"
-                        className="px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
-                      />
+                      <label>
+                        Rate (₹)
+                        <input
+                          type="number"
+                          value={item.unitPrice}
+                          onChange={(e) =>
+                            updateItem(index, 'unitPrice', parseFloat(e.target.value) || 0)
+                          }
+                          aria-label="Unit Price"
+                          placeholder="Unit Price"
+                          step="0.01"
+                          min="0"
+                          className="mt-1 min-w-0 w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm"
+                        />
+                      </label>
 
-                      <div className="px-3 py-2 bg-gray-100 rounded-md text-sm font-medium text-gray-700 flex items-center">
-                        ₹ {(item.quantity * item.unitPrice).toFixed(2)}
+                      <div className="col-span-2 md:col-span-1 self-center text-sm font-semibold break-words">
+                        ₹ {(cents(item) / 100).toFixed(2)}
                       </div>
                     </div>
 
                     <button
+                      aria-label="Remove product"
                       onClick={() => removeItem(index)}
                       className="p-2 text-red-600 hover:bg-red-50 rounded-md transition-colors"
                       disabled={items.length === 1}
@@ -487,6 +579,7 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
               </div>
 
               <button
+                disabled={items.length >= 500}
                 onClick={addItem}
                 className="mt-4 flex items-center gap-2 px-4 py-2 bg-green-50 text-green-700 rounded-md hover:bg-green-100 transition-colors"
               >
@@ -501,12 +594,14 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
                   <span className="text-gray-600">Sub Total:</span>
                   <span className="font-medium">₹ {subTotal.toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600">
-                    Tax ({taxType === 'IGST' ? 'IGST 5%' : 'SGST 2.5% + CGST 2.5%'}):
-                  </span>
-                  <span className="font-medium">₹ {totalTax.toFixed(2)}</span>
-                </div>
+                {formal && (
+                  <div className="flex justify-between text-sm">
+                    <span className="text-gray-600">
+                      Tax ({taxType === 'IGST' ? 'IGST 5%' : 'SGST 2.5% + CGST 2.5%'}):
+                    </span>
+                    <span className="font-medium">₹ {totalTax.toFixed(2)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-lg font-bold border-t pt-2 mt-2">
                   <span>Grand Total:</span>
                   <span className="text-green-700">₹ {grandTotal.toFixed(2)}</span>
@@ -514,16 +609,30 @@ export default function InvoiceForm(invoiceProps: invoicePropsType) {
               </div>
             </div>
 
-            <button
-              onClick={handleGeneratePDF}
-              className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
-            >
+            {notice && (
+              <p role="status" className="text-green-700">
+                {notice}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="text-red-700">
+                {error}
+              </p>
+            )}
+            <p className="text-sm text-slate-600">
+              {original
+                ? 'Saving replaces this version and adjusts stock for the difference.'
+                : formal
+                  ? 'Only the latest formal invoice can be edited or downloaded. Older invoices keep all details except product lines.'
+                  : 'Only the latest informal bill is kept. Download a copy before creating the next one.'}
+            </p>
+            <button disabled={!!loadError} onClick={handleGeneratePDF} className="primary w-full">
               <FileDown size={20} />
-              Generate PDF Invoice
+              {busy ? 'Saving…' : original ? 'Save changes and download PDF' : 'Save and download PDF'}
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }
