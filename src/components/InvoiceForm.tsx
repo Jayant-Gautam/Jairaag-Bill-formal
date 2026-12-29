@@ -47,6 +47,7 @@ export default function InvoiceForm({
   const [customerAddress, setCustomerAddress] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerGstin, setCustomerGstin] = useState('');
+  const [billNumber, setBillNumber] = useState('');
   const [boxes, setBoxes] = useState('');
   const [taxType, setTaxType] = useState<'IGST' | 'SGST_CGST'>('SGST_CGST');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toLocaleDateString('sv-SE'));
@@ -61,6 +62,7 @@ export default function InvoiceForm({
         if (!active) return;
         if (bill.bill_type !== workflow.kind) throw Error('This bill belongs to the other inventory.');
         setOriginal(bill);
+        if (!formal) setBillNumber(bill.invoice_number);
         setCustomerName(bill.customer_name);
         setCustomerAddress(bill.customer_address);
         setCustomerPhone(bill.customer_phone);
@@ -195,7 +197,13 @@ export default function InvoiceForm({
       setError('Fill in the required customer details and invoice date.');
       return;
     }
+    const trimmedNumber = billNumber.trim();
+    if (!formal && trimmedNumber && !/^[A-Za-z0-9-]{0,23}[0-9]$/.test(trimmedNumber)) {
+      setError('Use up to 24 letters, numbers or hyphens and end the bill number with a digit.');
+      return;
+    }
     const draft = {
+      ...(!formal && trimmedNumber ? { invoice_number: trimmedNumber } : {}),
       bill_type: workflow.kind,
       latest_id: latest,
       editing: !!original,
@@ -247,6 +255,7 @@ export default function InvoiceForm({
       if (error) throw error;
       attempt.current = { payload: '', id: '' };
       setLatest(data);
+      setBillNumber('');
       setDeduct(true);
       setCustomerName('');
       setCustomerAddress('');
@@ -406,7 +415,28 @@ export default function InvoiceForm({
               />
             </div>
 
-            <div className={formal ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : 'grid gap-4'}>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {!formal && (
+                <div>
+                  <label htmlFor="billNumber" className="block text-sm font-medium text-gray-700 mb-2">
+                    Bill number
+                  </label>
+                  <input
+                    id="billNumber"
+                    className="field"
+                    value={billNumber}
+                    onChange={(e) => setBillNumber(e.target.value)}
+                    maxLength={24}
+                    placeholder={original?.invoice_number ?? 'Automatic'}
+                    aria-describedby="billNumberHelp"
+                  />
+                  <p id="billNumberHelp" className="mt-1 text-xs text-slate-600">
+                    {original
+                      ? 'Change this number or leave it blank to keep the current one.'
+                      : 'Leave blank for automatic numbering. Enter 0604 or JH-0604 to start a series.'}
+                  </p>
+                </div>
+              )}
               {formal && (
                 <div>
                   <label

@@ -159,3 +159,40 @@ console.log('Passed cancelled number reuse and failed-save numbering for both ty
 console.log(
   'Passed independent stock, optional deductions, edits, retention, concurrency, rollback, address and cancellation checks',
 );
+
+const latest = async (kind) => (await request('invoices?is_latest=eq.true&bill_type=eq.' + kind))[0];
+const beforeManual = await latest('informal');
+const manual = next(
+  { ...informal, id: beforeManual.id },
+  { invoice_number: '0604', deduct_stock: false },
+);
+await save(manual);
+assert.equal((await latest('informal')).invoice_number, '0604');
+await save(next(manual), false);
+const automatic = next(manual, { invoice_number: '' });
+await save(automatic);
+assert.equal((await latest('informal')).invoice_number, '0605');
+const beforeEdit = await available();
+const unchanged = edit(automatic, { invoice_number: undefined });
+await save(unchanged);
+assert.equal((await latest('informal')).invoice_number, '0605');
+const changed = edit(unchanged, { invoice_number: 'JH-0099' });
+await save(changed);
+assert.equal((await latest('informal')).invoice_number, 'JH-0099');
+assert.equal(await available(), beforeEdit);
+await save(edit(changed, { invoice_number: 'invalid/number' }), false);
+const following = next(changed, { editing: false, invoice_number: undefined });
+await save(following);
+assert.equal((await latest('informal')).invoice_number, 'JH-0100');
+await request('rpc/cancel_bill', { bid: following.id });
+const reusedCustom = next(following);
+await save(reusedCustom);
+assert.equal((await latest('informal')).invoice_number, 'JH-0100');
+await save(next(reusedCustom, { invoice_number: '4' }));
+await save(
+  next({ ...draft, id: (await latest('formal')).id }, { invoice_number: '9876', items: [line(1)] }),
+);
+assert.equal((await latest('formal')).invoice_number, '4');
+console.log(
+  'Passed informal numbering, edits, automatic increments, cancellation and separate formal numbering',
+);
